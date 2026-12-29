@@ -27,6 +27,10 @@ did="$(jq -r .expectedSignerDid field-release.json)"
 [[ "$(cat "$handoff/EXPECTED_DID")" == "$did" ]] || die "the handoff expects another DID"
 [[ "$(jq -r .signingSet "$set_f")" == A ]] || die "the set must name A as its signing set"
 
+# Fail before importing any package if even one reviewed module is incomplete.
+for m in $(jq -r '.catalogued[] | "\(.name)-\(.version)"' field-release.json); do
+  python3 scripts/check-release-variants.py --manifest "release/expected/$m.manifest.json"
+done
 mkdir -p release/signed
 entries=()
 for m in $(jq -r '.catalogued[] | "\(.name)-\(.version)"' field-release.json); do

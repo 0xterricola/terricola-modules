@@ -22,6 +22,7 @@
 # It prints COMPLETE n/n, or PARTIAL k/n and exits 1. A partial catalog is never reported as complete.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+python3 scripts/check-release-variants.py
 mode="${1:-}"
 [[ "$mode" == --gate || "$mode" == --complete ]] || { echo "usage: check-published-releases.sh --gate | --complete"; exit 2; }
 die() { echo "STOP (published releases): $*"; exit 1; }
@@ -55,6 +56,7 @@ for m in $(jq -r '.catalogued[] | "\(.name)-\(.version)"' field-release.json); d
 
   rec="$( ((${#records[@]})) && jq -s -c --arg n "$name" --arg v "$version" '[.[] | .packages[] | select(.name == $n and .version == $v)]' "${records[@]}" || echo '[]')"
   if (( has_lgx || has_side )); then
+    python3 scripts/check-release-variants.py --manifest "release/expected/$m.manifest.json"
     [[ "$(jq length <<<"$rec")" == 1 ]] || die "$tag is published but $m has no single committed signed record"
     want_sha="$(jq -r '.[0].sha256' <<<"$rec")"; want_size="$(jq -r '.[0].size' <<<"$rec")"
   fi

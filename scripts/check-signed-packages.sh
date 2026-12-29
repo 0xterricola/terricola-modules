@@ -16,6 +16,7 @@ cd "$(git rev-parse --show-toplevel)"
 die() { echo "STOP (signed packages): $*"; exit 1; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 require="${1:-}"
+python3 scripts/check-release-variants.py
 dir=release/signed
 shopt -s nullglob
 records=("$dir"/handoff-*.json)
@@ -67,6 +68,7 @@ for m in $(jq -r '.catalogued[] | "\(.name)-\(.version)"' field-release.json); d
   [[ "$(jq -r .signerDid <<<"$e")" == "$did" ]] || die "$m: the record names another signer"
   [[ "$(sha "release/expected/$m.manifest.json")" == "$(jq -r --arg m "$m" '.modules[$m].manifestSha256' "$set_f")" ]] \
     || die "$m: release/expected/$m.manifest.json is not the manifest the set pins"
+  python3 scripts/check-release-variants.py --manifest "release/expected/$m.manifest.json"
   lgx verify "$f" >/dev/null || die "$m: does not verify"
   sig="$(lgx signature "$f")"
   [[ -n "$sig" ]] || die "$m: carries no signature"

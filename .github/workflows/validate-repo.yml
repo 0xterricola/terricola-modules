@@ -76,6 +76,8 @@ jobs:
           PY
       - name: Check the source binding
         run: bash scripts/check-source-binding.sh
+      - name: Test the required-platform release gate
+        run: python3 -m unittest discover -s scripts/tests -p "test_release_variants.py"
       - name: Check the release routes (official action only, no signer or signing runner, no secrets)
         run: bash scripts/check-release-routes.sh
       - name: Check committed signed packages (signature, DID, exact manifest, append-only)

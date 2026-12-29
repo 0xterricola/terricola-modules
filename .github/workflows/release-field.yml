@@ -105,6 +105,7 @@ jobs:
           matrix=$(jq -c --arg m "$MODULE" \
             '{include: [.catalogued[] | select($m == "all" or .name == $m) | {name, path, version}]}' field-release.json)
           [[ "$(jq '.include | length' <<<"$matrix")" -ge 1 ]] || { echo "::error::no module named $MODULE"; exit 1; }
+          python3 scripts/check-release-variants.py
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "variants=$(jq -r .variants field-release.json)" >> "$GITHUB_OUTPUT"
           jq -r '.include[] | "\(.name) \(.version)  \(.path)"' <<<"$matrix"
@@ -176,7 +177,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: ${{ runner.temp }}/pkgs
-          merge-multiple: true
+          merge-multiple: false
       - name: Extract the package manifests and record the run
         env:
           OUT: ${{ runner.temp }}/expected
@@ -197,24 +198,38 @@ jobs:
             || { echo "::error::$sub is not pinned to $rev"; exit 1; }
           arts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --paginate \
                     --jq '.artifacts[] | {name, id, digest, expired, run: .workflow_run.id}' | jq -s .)"
+          printf '%s\n' "$arts" > "$RUNNER_TEMP/artifacts.json"
           echo '{}' > "$RUNNER_TEMP/packages.json"
-          for m in $(jq -r '.include[] | "\(.name)-\(.version)"' <<<"$MATRIX"); do
-            lgx="$PKGS/$m.lgx"
+          rows="$(python3 scripts/check-release-variants.py --matrix-json "$MATRIX" --module "$MODULE")"
+          [[ -n "$rows" ]] || { echo "::error::empty release matrix"; exit 1; }
+          while IFS=$'\t' read -r name version; do
+            m="$name-$version"
+            lgx="$PKGS/$m/$m.lgx"
+            python3 scripts/check-release-variants.py --artifact-dir "$PKGS/$m" --artifact-file "$m.lgx"
             [[ -f "$lgx" ]] || { echo "::error::no unsigned package $m.lgx from the build"; exit 1; }
             lgx verify "$lgx"
-            [[ -z "$(lgx signature "$lgx")" ]] || { echo "::error::$m.lgx is signed in a build-only run"; exit 1; }
+            sig="$(lgx signature "$lgx")" || { echo "::error::$m signature inspection failed"; exit 1; }
+            [[ -z "$sig" ]] || { echo "::error::$m.lgx is signed in a build-only run"; exit 1; }
             lgx manifest "$lgx" --json | jq -S . > "$OUT/$m.manifest.json"
-            a="$(jq -c --arg m "$m" --argjson r "$GITHUB_RUN_ID" '[.[] | select(.name == $m and .run == $r and .expired == false)]' <<<"$arts")"
-            [[ "$(jq length <<<"$a")" == 1 ]] || { echo "::error::expected exactly one live artifact $m in this run"; exit 1; }
+            jq -e --arg n "$name" --arg v "$version" '.name == $n and .version == $v' "$OUT/$m.manifest.json" >/dev/null \
+              || { echo "::error::$m manifest differs from matrix module/version"; exit 1; }
+            # The upstream action can succeed with a filtered/missing platform.
+            # Require actual portable artifacts and their exact merged leaves.
+            bash scripts/check-variant-packages.sh "$OUT/$m.manifest.json" "$PKGS" \
+              "$RUNNER_TEMP/artifacts.json" "$GITHUB_RUN_ID" "$RUNNER_TEMP/variant-evidence.json"
+            a="$(python3 scripts/check-release-variants.py --artifacts "$RUNNER_TEMP/artifacts.json" \
+              --run "$GITHUB_RUN_ID" --artifact-name "$m")"
             jq -S --arg m "$m" --arg s "$(sha256sum "$lgx" | cut -d' ' -f1)" --arg z "$(stat -c%s "$lgx")" \
-                  --slurpfile man "$OUT/$m.manifest.json" --argjson a "$(jq '.[0]' <<<"$a")" \
+                  --slurpfile variants "$RUNNER_TEMP/variant-evidence.json" --slurpfile man "$OUT/$m.manifest.json" --argjson a "$a" \
               '.[$m] = {name: $man[0].name, version: $man[0].version, unsignedSha256: $s, size: ($z | tonumber),
                         manifestRoot: ($man[0].hashes.root // null),
-                        artifactName: $a.name, artifactId: $a.id, artifactDigest: $a.digest}' \
+                        artifactName: $a.name, artifactId: $a.id, artifactDigest: $a.digest, variantArtifacts: $variants[0]}' \
               "$RUNNER_TEMP/packages.json" > "$RUNNER_TEMP/p.tmp"
             mv "$RUNNER_TEMP/p.tmp" "$RUNNER_TEMP/packages.json"
-            echo "$m  sha256 $(jq -r --arg m "$m" '.[$m].unsignedSha256' "$RUNNER_TEMP/packages.json")  artifact $(jq -r '.[0].id' <<<"$a")"
-          done
+            echo "$m  sha256 $(jq -r --arg m "$m" '.[$m].unsignedSha256' "$RUNNER_TEMP/packages.json")  artifact $(jq -r '.id' <<<"$a")"
+          done <<<"$rows"
+          python3 scripts/check-release-variants.py --matrix-json "$MATRIX" --module "$MODULE" \
+            --packages "$RUNNER_TEMP/packages.json" >/dev/null
           jq -n -S --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg att "$RUN_ATTEMPT" --arg mod "$MODULE" \
                 --arg wf "$GITHUB_WORKFLOW_REF" --arg store "$LGX_STORE" \
                 --slurpfile fr field-release.json --slurpfile p "$RUNNER_TEMP/packages.json" \

@@ -60,7 +60,8 @@ m="$name-$version"
 jq -e --arg n "$name" --arg v "$version" \
   '[.catalogued[] | select(.name == $n and .version == $v)] | length == 1' field-release.json >/dev/null \
   || die "$name $version is not a catalogued module/version in field-release.json"
-[[ -z "$(lgx signature "$LGX_PATH")" ]] || die "$m: the new build arrived already signed"
+sig="$(lgx signature "$LGX_PATH")" || die "$m: signature inspection failed"
+[[ -z "$sig" ]] || die "$m: the new build arrived already signed"
 
 # The reviewed build-only manifest, pinned by the set.
 reviewed_f="release/expected/$m.manifest.json"
@@ -68,6 +69,9 @@ reviewed_f="release/expected/$m.manifest.json"
 [[ "$(sha256sum "$reviewed_f" | cut -d' ' -f1)" == "$(jq -r --arg m "$m" '.modules[$m].manifestSha256 // empty' "$set_f")" ]] \
   || die "$m: $reviewed_f is not the manifest the reviewed set pins"
 reviewed="$(canon "$reviewed_f")"
+# The pinned official action retains the two per-variant downloads here.
+# Refuse a filtered/partial third build even if the upstream action is green.
+bash scripts/check-variant-packages.sh "$reviewed_f" _per-variant || die "$m: third build lacks matching required variants"
 
 # The signed artifact: committed, version-specific, pinned by sha256 and size.
 signed_f="release/signed/$m.lgx"

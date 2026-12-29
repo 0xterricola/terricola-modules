@@ -11,6 +11,7 @@
 # and the signing handoff).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+python3 scripts/check-release-variants.py
 python3 - "${1:-}" <<'PY'
 import hashlib, json, os, pathlib, re, subprocess, sys
 def git(*a, cwd="."):
@@ -62,6 +63,7 @@ want = sorted("%s-%s.manifest.json" % (m["name"], m["version"]) for m in b["cata
 stray = set(recorded) - set(want)
 if stray: fail("recorded manifests for modules/versions that are not catalogued: " + ", ".join(sorted(stray)))
 for f in recorded:
+    subprocess.run(["python3", "scripts/check-release-variants.py", "--manifest", str(exp / f)], check=True)
     doc = json.load(open(exp / f))
     if "%s-%s.manifest.json" % (doc.get("name"), doc.get("version")) != f:
         fail(f + " does not hold the manifest its name says")
@@ -87,6 +89,9 @@ if recorded or set_f.exists():
             r = e.get(side, {})
             if not re.fullmatch(r"[1-9][0-9]*", str(r.get("runId", ""))) or r.get("runAttempt") != 1:
                 fail("%s: set %s needs a run id on attempt 1" % (k, side))
+            subprocess.run(["python3", "scripts/check-release-variants.py", "--manifest",
+                            str(exp / ("%s.manifest.json" % k)), "--record-json",
+                            json.dumps(r.get("variantArtifacts"))], check=True)
             runs.append(str(r["runId"]))
     if len(runs) != len(set(runs)): fail("set.json uses a run more than once")
 if publish:

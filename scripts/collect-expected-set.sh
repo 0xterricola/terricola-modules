@@ -78,11 +78,12 @@ handoff="${handoff:-$HOME/Documents/Codex/field-signing-handoff-set-$(date +%Y%m
 [[ ! -e release/expected/set.json && ! -e release/expected/provenance.json ]] || die "release/expected already holds a recorded set; a new set needs review of why"
 [[ -z "$(git status --porcelain -- release field-release.json)" ]] || die "release/ or field-release.json has local changes"
 FR="$(jq -c . field-release.json)"
+python3 scripts/check-release-variants.py
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 CATALOG=""
 
 validate_run() {   # validate_run <A|B> <name> <run>  -> writes $tmp/<set>-<name>/record.json
-  local set="$1" n="$2" run="$3" v m d="$tmp/$1-$2" info bad arts a x
+  local set="$1" n="$2" run="$3" v m d="$tmp/$1-$2" info bad arts a x variant sig
   v="$(ver "$n")"; m="$n-$v"
   mkdir -p "$d"
   info="$(gh run view "$run" --repo "$repo" --json databaseId,attempt,workflowName,event,headBranch,headSha,status,conclusion,jobs)" \
@@ -112,11 +113,15 @@ validate_run() {   # validate_run <A|B> <name> <run>  -> writes $tmp/<set>-<name
   done
   [[ "$(jq '[.jobs[] | select((.name | test(" / build( \\(.*\\))?$")) and .conclusion == "success")] | length' <<<"$info")" -ge 1 ]] \
     || die "$set:$n: run $run has no successful '/ build' job (partial run)"
+  for variant in darwin-arm64 linux-amd64; do
+    [[ "$(jq --arg x " / build ($variant)" '[.jobs[] | select((.name | endswith($x)) and .conclusion == "success")] | length' <<<"$info")" == 1 ]] \
+      || die "$set:$n: run $run has no single successful build job for $variant"
+  done
 
   arts="$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
             --jq '.artifacts[] | {name, id, digest, expired, run: .workflow_run.id}' | jq -s .)" || die "$set:$n: could not list run $run's artifacts"
   [[ "$(jq --argjson r "$run" '[.[] | select(.run != $r)] | length' <<<"$arts")" == 0 ]] || die "$set:$n: run $run's artifact list includes another run's artifacts"
-  for x in field-expected-manifests "$m"; do
+  for x in field-expected-manifests "$m" "lgx-$n-darwin-arm64" "lgx-$n-linux-amd64"; do
     [[ "$(jq --arg x "$x" '[.[] | select(.name == $x)] | length' <<<"$arts")" == 1 ]] || die "$set:$n: run $run needs exactly one artifact named $x"
     [[ "$(jq -r --arg x "$x" '.[] | select(.name == $x) | .expired' <<<"$arts")" == false ]] || die "$set:$n: artifact $x of run $run has expired"
   done
@@ -157,18 +162,31 @@ validate_run() {   # validate_run <A|B> <name> <run>  -> writes $tmp/<set>-<name
 
   gh run download "$run" --repo "$repo" -n "$m" -D "$d/pkg" >/dev/null
   files="$(cd "$d/pkg" && ls -A | tr '\n' ' ')"
+  python3 scripts/check-release-variants.py --artifact-dir "$d/pkg" --artifact-file "$m.lgx"
   [[ "$files" == "$m.lgx " ]] || die "$set:$n: run $run's $m artifact holds [$files], not exactly $m.lgx"
   local p="$d/pkg/$m.lgx"
   [[ "$(sha "$p")" == "$(jq -r --arg m "$m" '.packages[$m].unsignedSha256' "$prov")" ]] || die "$set:$n: downloaded $m.lgx is not the recorded sha256"
   [[ "$(wc -c < "$p" | tr -d ' ')" == "$(jq -r --arg m "$m" '.packages[$m].size' "$prov")" ]] || die "$set:$n: downloaded $m.lgx is not the recorded size"
   lgx verify "$p" >/dev/null || die "$set:$n: $m.lgx does not verify"
-  [[ -z "$(lgx signature "$p")" ]] || die "$set:$n: $m.lgx is signed (build-only packages are unsigned)"
+  sig="$(lgx signature "$p")" || die "$set:$n: signature inspection failed"
+  [[ -z "$sig" ]] || die "$set:$n: $m.lgx is signed (build-only packages are unsigned)"
   [[ "$(lgx manifest "$p" --json | jq -S .)" == "$(cat "$mf")" ]] || die "$set:$n: $m.lgx's manifest differs from the recorded manifest"
+
+  # Independently download the exact two variant artifacts and compare each
+  # verified package's main and leaf hash to the verified merged LGX.
+  for variant in darwin-arm64 linux-amd64; do
+    gh run download "$run" --repo "$repo" -n "lgx-$n-$variant" -D "$d/variants/lgx-$n-$variant" >/dev/null
+  done
+  printf '%s\n' "$arts" > "$d/artifacts.json"
+  bash scripts/check-variant-packages.sh "$mf" "$d/variants" "$d/artifacts.json" "$run" "$d/variant-record.json" \
+    || die "$set:$n: missing/mismatched required variant"
+  [[ "$(jq -S --arg m "$m" '.packages[$m].variantArtifacts' "$prov")" == "$(cat "$d/variant-record.json")" ]] \
+    || die "$set:$n: verified variant evidence differs from run provenance"
 
   CATALOG="$head"
   jq -S -n --arg run "$run" --argjson pk "$(jq --arg m "$m" '.packages[$m]' "$prov")" \
     '{runId: $run, runAttempt: 1, artifactName: $pk.artifactName, artifactId: $pk.artifactId,
-      artifactDigest: $pk.artifactDigest, unsignedSha256: $pk.unsignedSha256, size: $pk.size}' > "$d/record.json"
+      artifactDigest: $pk.artifactDigest, unsignedSha256: $pk.unsignedSha256, size: $pk.size, variantArtifacts: $pk.variantArtifacts}' > "$d/record.json"
   echo "OK  $set:$n  run $run  $m  sha256 $(jq -r .unsignedSha256 "$d/record.json" | cut -c1-16)…  artifact $(jq -r .artifactId "$d/record.json")"
 }
 

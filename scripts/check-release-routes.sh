@@ -5,6 +5,7 @@
 # Stdlib-only (no YAML parser needed), so it runs the same on a runner and locally.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+python3 scripts/check-release-variants.py
 python3 - <<'PY'
 import json, pathlib, re, subprocess, sys
 
