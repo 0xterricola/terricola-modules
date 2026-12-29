@@ -1,4 +1,5 @@
 name: Field release (official action)
+run-name: Field ${{ inputs.mode }} / ${{ inputs.module }}
 
 # The only way this catalog builds or publishes packages: the official
 # logos-co/logos-modules-release-action release.yml, pinned to a reviewed commit,
@@ -48,8 +49,12 @@ on:
 permissions:
   contents: read
 
+# Independent build-only module queues: a failed/cancelled build never displaces
+# another module. A/B attempts for the same module stay serialized. Publishing
+# keeps the original shared lock across all modules.
 concurrency:
-  group: field-release
+  group: ${{ inputs.mode == 'build-only' && format('field-release-build-{0}', inputs.module) || 'field-release' }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
