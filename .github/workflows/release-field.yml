@@ -1,281 +1,107 @@
 name: Field release (official action)
-run-name: Field ${{ inputs.mode }} / ${{ inputs.module }}
+run-name: Field publish / ${{ inputs.module }}
 
-# The only way this catalog builds or publishes packages: the official
-# logos-co/logos-modules-release-action release.yml, pinned to a reviewed commit,
-# over exactly the catalogued module paths in field-release.json (today the four
-# initial Field and Testimonial modules). Every job runs
-# GitHub-hosted. No signer, key, secret or repository variable is involved.
-#
-#   mode: build-only (default)  publish: false. Needs no signing configuration.
-#     The action builds, merges and `lgx verify`s each module and keeps the
-#     UNSIGNED package as a run artifact. The `manifests` job records each built
-#     package's complete manifest, sha256 and artifact identity, with the run's id,
-#     attempt and pins, in the run's field-expected-manifests artifact (for one module
-#     or all). Nothing is signed or published. Reviewed sets are assembled from
-#     independent single-module runs by scripts/collect-expected-set.sh.
-#   Between the modes, OUTSIDE this catalog, those exact unsigned packages are
-#     signed offline or in Field's protected environment. They are committed at
-#     release/signed/<name>-<version>.lgx and pinned in
-#     release/signed/handoff-set-<set sha256:16>.json, bound to the reviewed set
-#     release/expected/set.json (see RELEASE_SEQUENCE.md).
-#   mode: publish  Needs approval in the protected environment, from main of the
-#     canonical catalog repository. Before approval, plan requires the complete
-#     approved signed set (every catalogued module) and checks every release that
-#     already exists against its signed package. One module, or all, may then be
-#     published; a module can be retried on its own. The action builds again and
-#     calls scripts/field-external-sign.sh (signing_mode: external) BEFORE any
-#     publish step. That script only verifies; it does not sign. It refuses unless
-#     the committed signed package is the one recorded for the reviewed set,
-#     verifies, is signed by the expected public DID, and its complete manifest is
-#     identical to both the reviewed build-only manifest and the package just
-#     built. Only then does the action publish that signed package as
-#     <name>-v<version> and nudge rebuild-index. catalog-status then reports
-#     COMPLETE only if every catalogued module is published exactly as signed.
+# One official-action build per module, with the reviewed opt-in strict platform fix.
 on:
   workflow_dispatch:
     inputs:
       module:
-        description: "Module to build (all = every catalogued module)."
+        description: "Module to publish"
         type: choice
-        default: all
-        options: [all, field_wallet, field_wallet_ui, testimonial, testimonial_ui]
-      mode:
-        description: "build-only builds and verifies, unsigned, and publishes nothing. publish signs externally and publishes."
-        type: choice
-        default: build-only
-        options: [build-only, publish]
+        required: true
+        options: [field_wallet, field_wallet_ui, testimonial, testimonial_ui]
 
 permissions:
   contents: read
 
-# Independent build-only module queues: a failed/cancelled build never displaces
-# another module. A/B attempts for the same module stay serialized. Publishing
-# keeps the original shared lock across all modules.
 concurrency:
-  group: ${{ inputs.mode == 'build-only' && format('field-release-build-{0}', inputs.module) || 'field-release' }}
-  queue: max
+  group: field-release-publish-${{ inputs.module }}
   cancel-in-progress: false
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
+      module_path: ${{ steps.plan.outputs.module_path }}
       variants: ${{ steps.plan.outputs.variants }}
+      signer: ${{ steps.plan.outputs.signer }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           submodules: true
           fetch-depth: 0
-      - name: Check the release routes
-        run: bash scripts/check-release-routes.sh
-      - name: Check the source binding
-        env:
-          MODE: ${{ inputs.mode }}
+      - name: Verify source and release route
         run: |
           set -euo pipefail
-          if [[ "$MODE" == publish ]]; then bash scripts/check-source-binding.sh --publish
-          else bash scripts/check-source-binding.sh; fi
-      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd # v31.8.4
-        if: inputs.mode == 'publish'
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Check the committed signed set and the existing releases (publish)
-        if: inputs.mode == 'publish'
-        env:
-          GH_TOKEN: ${{ github.token }}
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::publish only from main"; exit 1; }
+          bash scripts/check-release-routes.sh
+          bash scripts/check-source-binding.sh
+      - name: Require the existing Field main all-routes CI pass
         run: |
           set -euo pipefail
-          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
-                  --no-link --print-out-paths)
-          # The complete approved signed set, whatever module this run publishes.
-          PATH="$out/bin:$PATH" bash scripts/check-signed-packages.sh --require
-          # Every release that already exists must be exactly its signed package; anything else stops
-          # here, before approval (the action itself skips a published version without comparing it).
-          PATH="$out/bin:$PATH" bash scripts/check-published-releases.sh --gate
-      - name: Plan the module matrix
+          rev=$(jq -r .sourceRevision field-release.json)
+          curl --fail --silent --show-error --retry 2 \
+            "https://api.github.com/repos/0xterricola/field-wallet/actions/workflows/field-linux-all-routes-e2e.yml/runs?branch=main&head_sha=$rev" \
+            | jq -e --arg rev "$rev" 'any(.workflow_runs[]; .head_sha == $rev and .head_branch == "main" and .conclusion == "success")' >/dev/null
+      - name: Select module
         id: plan
         env:
           MODULE: ${{ inputs.module }}
-          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          if [[ "$MODE" == publish ]]; then
-            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::publish only from main"; exit 1; }
-            # One module may be (re)tried on its own: the steps above have already required the
-            # complete signed set and checked every existing release against its signed package.
-          fi
-          matrix=$(jq -c --arg m "$MODULE" \
-            '{include: [.catalogued[] | select($m == "all" or .name == $m) | {name, path, version}]}' field-release.json)
-          [[ "$(jq '.include | length' <<<"$matrix")" -ge 1 ]] || { echo "::error::no module named $MODULE"; exit 1; }
-          python3 scripts/check-release-variants.py
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          path=$(jq -er --arg n "$MODULE" '.catalogued[] | select(.name == $n) | .path' field-release.json)
+          echo "module_path=$path" >> "$GITHUB_OUTPUT"
           echo "variants=$(jq -r .variants field-release.json)" >> "$GITHUB_OUTPUT"
-          jq -r '.include[] | "\(.name) \(.version)  \(.path)"' <<<"$matrix"
-
-  approve:
-    if: inputs.mode == 'publish'
-    needs: plan
-    runs-on: ubuntu-latest
-    environment: field-catalog-publish
-    steps:
-      - name: Approved
-        run: echo "publish approved for catalog commit $GITHUB_SHA"
-
-  release:
-    needs: [plan, approve]
-    if: >-
-      always()
-      && needs.plan.result == 'success'
-      && (inputs.mode == 'build-only' || needs.approve.result == 'success')
-    strategy:
-      fail-fast: false
-      # One module at a time: each leg's darwin-arm64 build asks for a hosted macOS runner, so
-      # this keeps one run's demand to one macOS runner at a time instead of four. It only
-      # lowers simultaneous demand; it cannot guarantee a runner is available.
-      max-parallel: 1
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    permissions:
-      contents: write
-    uses: logos-co/logos-modules-release-action/.github/workflows/release.yml@2f90c4e2c5fe9299eea50928058ab993e0c3502a
-    with:
-      module_path: ${{ matrix.path }}
-      variants: ${{ needs.plan.outputs.variants }}
-      publish: ${{ inputs.mode == 'publish' }}
-      # build-only always builds; publish never replaces an existing <name>-v<version>.
-      skip_if_published: ${{ inputs.mode == 'publish' }}
-      # External mode: the action's signing step runs this verifier, which hands back the
-      # committed, reviewed signed package. Skipped entirely when publish is false.
-      signing_mode: external
-      signing_command: bash scripts/field-external-sign.sh
-
-  # Every successful build-only run, of one module or of all, records what it built: each
-  # package's complete canonical manifest and exact unsigned sha256, and the identity of the run
-  # (id, attempt), of each package artifact (name, id, digest) and of the pins (catalog commit,
-  # source revision and tree, official action, release tool, lgx). One field-expected-manifests
-  # artifact per run. scripts/collect-expected-set.sh assembles reviewed sets from these, one
-  # independently validated run per module; nothing here signs or publishes.
-  manifests:
-    needs: [plan, release]
-    if: inputs.mode == 'build-only' && needs.release.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd # v31.8.4
+          echo "signer=$(jq -r .expectedSignerDid field-release.json)" >> "$GITHUB_OUTPUT"
+      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install lgx (pinned)
-        id: lgx
-        run: |
-          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
-                  --no-link --print-out-paths)
-          echo "$out/bin" >> "$GITHUB_PATH"
-          echo "store=$out" >> "$GITHUB_OUTPUT"
-      - name: Download the unsigned build-only packages
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          path: ${{ runner.temp }}/pkgs
-          merge-multiple: false
-      - name: Extract the package manifests and record the run
+      - name: Check any existing release (never replace a published version)
         env:
-          OUT: ${{ runner.temp }}/expected
-          PKGS: ${{ runner.temp }}/pkgs
-          MATRIX: ${{ needs.plan.outputs.matrix }}
-          MODULE: ${{ inputs.module }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-          LGX_STORE: ${{ steps.lgx.outputs.store }}
           GH_TOKEN: ${{ github.token }}
+          MODULE: ${{ inputs.module }}
         run: |
           set -euo pipefail
-          mkdir -p "$OUT"
-          [[ "$GITHUB_REPOSITORY" == "$(jq -r .catalogRepository field-release.json)" ]] \
-            || { echo "::error::not the canonical catalog repository"; exit 1; }
-          sub="$(jq -r .submodule field-release.json)"
-          rev="$(jq -r .sourceRevision field-release.json)"
-          [[ "$(git ls-files --stage -- "$sub" | awk '{print $1" "$2}')" == "160000 $rev" ]] \
-            || { echo "::error::$sub is not pinned to $rev"; exit 1; }
-          arts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --paginate \
-                    --jq '.artifacts[] | {name, id, digest, expired, run: .workflow_run.id}' | jq -s .)"
-          printf '%s\n' "$arts" > "$RUNNER_TEMP/artifacts.json"
-          echo '{}' > "$RUNNER_TEMP/packages.json"
-          rows="$(python3 scripts/check-release-variants.py --matrix-json "$MATRIX" --module "$MODULE")"
-          [[ -n "$rows" ]] || { echo "::error::empty release matrix"; exit 1; }
-          while IFS=$'\t' read -r name version; do
-            m="$name-$version"
-            lgx="$PKGS/$m/$m.lgx"
-            python3 scripts/check-release-variants.py --artifact-dir "$PKGS/$m" --artifact-file "$m.lgx"
-            [[ -f "$lgx" ]] || { echo "::error::no unsigned package $m.lgx from the build"; exit 1; }
-            lgx verify "$lgx"
-            sig="$(lgx signature "$lgx")" || { echo "::error::$m signature inspection failed"; exit 1; }
-            [[ -z "$sig" ]] || { echo "::error::$m.lgx is signed in a build-only run"; exit 1; }
-            lgx manifest "$lgx" --json | jq -S . > "$OUT/$m.manifest.json"
-            jq -e --arg n "$name" --arg v "$version" '.name == $n and .version == $v' "$OUT/$m.manifest.json" >/dev/null \
-              || { echo "::error::$m manifest differs from matrix module/version"; exit 1; }
-            # The upstream action can succeed with a filtered/missing platform.
-            # Require actual portable artifacts and their exact merged leaves.
-            bash scripts/check-variant-packages.sh "$OUT/$m.manifest.json" "$PKGS" \
-              "$RUNNER_TEMP/artifacts.json" "$GITHUB_RUN_ID" "$RUNNER_TEMP/variant-evidence.json"
-            a="$(python3 scripts/check-release-variants.py --artifacts "$RUNNER_TEMP/artifacts.json" \
-              --run "$GITHUB_RUN_ID" --artifact-name "$m")"
-            jq -S --arg m "$m" --arg s "$(sha256sum "$lgx" | cut -d' ' -f1)" --arg z "$(stat -c%s "$lgx")" \
-                  --slurpfile variants "$RUNNER_TEMP/variant-evidence.json" --slurpfile man "$OUT/$m.manifest.json" --argjson a "$a" \
-              '.[$m] = {name: $man[0].name, version: $man[0].version, unsignedSha256: $s, size: ($z | tonumber),
-                        manifestRoot: ($man[0].hashes.root // null),
-                        artifactName: $a.name, artifactId: $a.id, artifactDigest: $a.digest, variantArtifacts: $variants[0]}' \
-              "$RUNNER_TEMP/packages.json" > "$RUNNER_TEMP/p.tmp"
-            mv "$RUNNER_TEMP/p.tmp" "$RUNNER_TEMP/packages.json"
-            echo "$m  sha256 $(jq -r --arg m "$m" '.[$m].unsignedSha256' "$RUNNER_TEMP/packages.json")  artifact $(jq -r '.id' <<<"$a")"
-          done <<<"$rows"
-          python3 scripts/check-release-variants.py --matrix-json "$MATRIX" --module "$MODULE" \
-            --packages "$RUNNER_TEMP/packages.json" >/dev/null
-          jq -n -S --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg att "$RUN_ATTEMPT" --arg mod "$MODULE" \
-                --arg wf "$GITHUB_WORKFLOW_REF" --arg store "$LGX_STORE" \
-                --slurpfile fr field-release.json --slurpfile p "$RUNNER_TEMP/packages.json" \
-            '{schemaVersion: 2, mode: "build-only", module: $mod, repository: $fr[0].catalogRepository,
-              catalogCommit: $sha, workflowRef: $wf,
-              runId: $run, runAttempt: ($att | tonumber),
-              sourceRevision: $fr[0].sourceRevision, sourceTree: $fr[0].sourceTree,
-              officialAction: $fr[0].officialAction.sha, releaseTool: $fr[0].releaseTool.sha,
-              lgx: {repository: "logos-co/logos-package", rev: "4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c", storePath: $store},
-              variants: $fr[0].variants, packages: $p[0],
-              unsignedSha256: ($p[0] | with_entries(.value = .value.unsignedSha256))}' > "$OUT/provenance.json"
-          cat "$OUT/provenance.json"
-      - name: Keep the manifests for review
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: field-expected-manifests
-          path: ${{ runner.temp }}/expected
-          retention-days: 30
+          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx --no-link --print-out-paths)
+          PATH="$out/bin:$PATH" bash scripts/check-published-releases.sh --gate "$MODULE"
 
-  # Publish runs end with the catalog's true state: COMPLETE only when every catalogued module has a
-  # release whose package is byte-for-byte its committed signed package. Anything less fails this
-  # job (PARTIAL k/n), so a partial catalog is never reported as complete.
+  release:
+    needs: plan
+    permissions:
+      contents: write
+    uses: 0xterricola/logos-modules-release-action/.github/workflows/release.yml@fe08bad8e66f229707bd0e67083cf526843188b5
+    with:
+      module_path: ${{ needs.plan.outputs.module_path }}
+      variants: ${{ needs.plan.outputs.variants }}
+      publish: true
+      skip_if_published: true
+      require_all_variants: true
+      publish_environment: field-catalog-publish
+      expected_signer_did: ${{ needs.plan.outputs.signer }}
+      signing_mode: inline
+    secrets:
+      signing_key: ${{ secrets.signing_key }}
+
   catalog-status:
     needs: [plan, release]
-    if: always() && inputs.mode == 'publish' && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd # v31.8.4
+      - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify every published release against the signed set
+      - name: Verify selected module's actual signed platform coverage
         env:
           GH_TOKEN: ${{ github.token }}
+          MODULE: ${{ inputs.module }}
         run: |
           set -euo pipefail
-          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx \
-                  --no-link --print-out-paths)
-          PATH="$out/bin:$PATH" bash scripts/check-published-releases.sh --complete
+          out=$(nix build github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c#lgx --no-link --print-out-paths)
+          PATH="$out/bin:$PATH" bash scripts/check-published-releases.sh --report "$MODULE"

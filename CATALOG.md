@@ -1,82 +1,51 @@
-# Terricola catalog
+# Field Wallet catalog
 
-`0xterricola/terricola-modules` is a fork of
-[logos-co/logos-modules-release-base](https://github.com/logos-co/logos-modules-release-base)
-(`11382460`). It publishes independently built Logos Basecamp apps by 0xterricola through the
-official [logos-modules-release-action](https://github.com/logos-co/logos-modules-release-action),
-pinned to `2f90c4e2c5fe9299eea50928058ab993e0c3502a` (tag `v1.14`). Users add the catalog by
-its raw URL:
+This catalog publishes four modules from the exact signed Field Wallet source
+revision and tree recorded in `field-release.json` and checked by
+`scripts/check-source-binding.sh`.
 
-    https://raw.githubusercontent.com/0xterricola/terricola-modules/main/logos-repo.json
+| Module | Version |
+| --- | --- |
+| field_wallet | 0.2.0 |
+| field_wallet_ui | 0.2.0 |
+| testimonial | 0.2.0 |
+| testimonial_ui | 0.2.0 |
 
-The canonical repository is pinned as `catalogRepository` in `field-release.json`.
-`logos-repo.json` (homepage, indexUrl), the publish route and every review tool check against it.
-They do not rely on a redirect from an earlier name.
+## Release
 
-## Packages
+Use **Field release (official action)** on main. Select one module and run it.
+Submit the four modules independently. No build-only sets, no local package
+import, no third build. Both darwin-arm64 and linux-amd64 are required in each run.
 
-The catalog can grow: every package is a catalogued entry in `field-release.json`. Adding one is a
-reviewed change to `field-release.json` and to the module-path allowlist in
-`scripts/check-release-routes.sh`. The four initial packages all come from one submodule,
-`submodules/field-wallet`, pinned to `sourceRevision` / `sourceTree`:
+The pinned reviewed fork of the official Logos release action adds an opt-in
+strict-platform check, protected publish environment and expected signer check.
+Failed, cancelled or missing builds do not enter the publish job. Verify the two
+variants, merge, sign inline with the dedicated package JWK, verify the complete
+manifest and expected DID, publish, then rebuild the catalog index. The
+post-check verifies actual published bytes, signature, version, tag source and
+sidecar; a package missing a platform never counts as complete.
 
-| Package | Version | Path in the submodule |
-|---|---|---|
-| `field_wallet` | 0.2.0 | `modules/field_wallet` |
-| `field_wallet_ui` | 0.2.0 | `modules/field_wallet_ui` |
-| `testimonial` | 0.1.0-sandbox | `sdk/cpp/examples/testimonial-demo` |
-| `testimonial_ui` | 0.1.0-sandbox | `sdk/cpp/examples/testimonial-demo/ui` |
+The four module queues are independent. Re-dispatch a failed module only.
+Already-complete releases are verified and skipped, not replaced. Do not force
+replace, unpublish or change a version to work around runner allocation.
+Re-run failed jobs only if the same pinned workflow run retains both verified
+artifacts; if unavailable, use a fresh run of the failed module.
 
-## One release route
+## Signing setup
 
-`release-field.yml` is the only workflow that builds or publishes. It calls the official action's
-`release.yml` once per selected module, one at a time (`max-parallel: 1`).
+Create the **signing_key** secret in the protected GitHub environment
+`field-catalog-publish` in this catalog repository. Use only the existing
+dedicated LGX release Ed25519 private JWK corresponding to the trusted public
+DID in `logos-repo.json`. Do not use a wallet or GitHub authentication key.
+Keep the environment restricted to main; retain the configured approval
+protection. The reusable action reads that environment secret only in its
+publish job. No key in source, logs, commands, or artifacts, and do not add
+a duplicate repository-level secret.
 
-- **`build-only` (the default):** runs with `publish: false`, for one module or all. The action
-  builds, merges and verifies each package, and keeps it unsigned as a run artifact. The
-  `manifests` job then records, in the run's `field-expected-manifests` artifact (provenance
-  schema 2):
-  - each package's complete canonical manifest, exact unsigned sha256 and size, and artifact
-    name, id and digest;
-  - the run id and attempt;
-  - the repository, catalog commit, source revision and tree, and the action, tool and lgx pins.
-- **A reviewed set:** `scripts/collect-expected-set.sh` assembles set A and set B from independent,
-  fresh, single-module build-only runs, one run per module in each set. It validates each run on
-  its own and requires identical manifests in A and B. It then writes `release/expected/` (the
-  manifests and `set.json`), plus a signing handoff outside the catalog. A module that never got
-  a runner costs only a retry of that module.
-- **Signing, outside the catalog:** set A's exact unsigned packages are signed offline. They are
-  committed once at `release/signed/<name>-<version>.lgx` and pinned in
-  `release/signed/handoff-set-<set sha256:16>.json`, which is bound to the exact set. Those
-  files are never changed afterwards; the history is checked.
-- **`publish`:** requires approval in the `field-catalog-publish` environment, from `main` of the
-  canonical repository.
-  - **Before approval:** the plan requires the complete approved signed set and checks every
-    existing release against its signed package (`scripts/check-published-releases.sh --gate`).
-  - **Building:** one module or all may be published, and a module can be retried on its own.
-    The action builds again and calls `scripts/field-external-sign.sh` (`signing_mode:
-    external`) **before** any publish step. That script does not sign. It checks:
-    - the source binding and the canonical repository;
-    - that the committed signed package was recorded for the reviewed set's set A;
-    - its sha256, its signature, and that the signer is the expected public DID;
-    - that the complete manifest is identical to the reviewed one and to the package just built.
-  - **Publishing:** the action publishes that signed package as `<name>-v<version>`, and never
-    replaces a published version.
-  - **Status:** `catalog-status` reports `COMPLETE n/n` only when every catalogued package is
-    published exactly as signed. Otherwise it reports `PARTIAL k/n` and fails.
+The official index and unpublish action pins are unchanged. The upstream
+strict-release contribution is separate from Field Wallet runtime. The action
+does not import Codemagic artifacts; alternative infrastructure requires a
+separate reviewed path.
 
-The catalog holds no key, signer or signing runner, and passes no secret.
-
-## What differs from the base
-
-| | Base | This catalog |
-|---|---|---|
-| Release workflows | `_release-module.yml`, `release-all.yml`, the per-module template, `scripts/add-module.sh`, `scripts/catalog.sh` | **removed**; only `release-field.yml` |
-| Action | `@v1` | `@2f90c4e2…` everywhere; the release tool is checked out at `565d5b3b…` (`v1.5`, the same ref the action uses internally) |
-| Signing | `none` (`trustedSigners: []`) | `external`: `scripts/field-external-sign.sh` verifies the offline-signed, committed package and hands it back; exactly one `{did, name}` signer, `Field Wallet Release` |
-| Source | one submodule per module | one submodule for the initial four package paths, checked by `scripts/check-source-binding.sh` |
-| Guard | — | `scripts/check-release-routes.sh` runs in `validate-repo.yml` and before every release. It fails if any of these appear: another workflow, a manual `gh release`/upload/tag/push, a local reusable workflow, another action ref, inline or no signing, a runner override, a self-hosted runner or repository variable, signing code, a package file outside `release/signed/`, any secret, any module path not on the allowlist, key material, or a missing publish gate. |
-
-Variants: `darwin-arm64`, set in `field-release.json`.
-
-Rollback: **Unpublish module / version** (`unpublish.yml`) defaults to a dry run.
+Once every module passes, check the rolling index, then install ordinary
+packages from the catalog. A green Linux build alone is not a release.

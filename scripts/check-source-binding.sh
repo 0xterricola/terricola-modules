@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# Check that this catalog's Field submodule is exactly the bound source revision and tree, that
-# the four module paths and versions in field-release.json match the source, that the expected
-# public DID is the one logos-repo.json trusts, that logos-repo.json points at the canonical catalog
-# repository (field-release.json catalogRepository; in CI, also the running repository), and that
-# any recorded build-only set (release/expected/set.json) belongs to those modules at that revision,
-# with the pinned action, tool and lgx, and pins each recorded manifest by sha256.
-#   scripts/check-source-binding.sh [--publish]
-# --publish additionally requires the complete recorded set, whose runs were all made at one catalog
-# commit that differs from HEAD only under release/expected/ and release/signed/ (the reviewed set
-# and the signing handoff).
+# Verify the exact frozen submodule, catalog versions and trusted signer.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 python3 scripts/check-release-variants.py
@@ -17,7 +8,6 @@ import hashlib, json, os, pathlib, re, subprocess, sys
 def git(*a, cwd="."):
     return subprocess.check_output(("git",) + a, cwd=cwd, text=True).strip()
 def fail(m): sys.exit("STOP (source binding): " + m)
-publish = sys.argv[1] == "--publish"
 b = json.load(open("field-release.json"))
 sub = b["submodule"]
 for k in ("sourceRevision", "sourceTree"):
@@ -57,57 +47,7 @@ running = os.environ.get("GITHUB_REPOSITORY")
 if running is not None and running != crepo:
     fail("running in %s, not the canonical catalog repository %s" % (running, crepo))
 
-exp = pathlib.Path("release/expected")
-recorded = sorted(p.name for p in exp.glob("*.manifest.json")) if exp.is_dir() else []
-want = sorted("%s-%s.manifest.json" % (m["name"], m["version"]) for m in b["catalogued"])
-stray = set(recorded) - set(want)
-if stray: fail("recorded manifests for modules/versions that are not catalogued: " + ", ".join(sorted(stray)))
-for f in recorded:
-    subprocess.run(["python3", "scripts/check-release-variants.py", "--manifest", str(exp / f)], check=True)
-    doc = json.load(open(exp / f))
-    if "%s-%s.manifest.json" % (doc.get("name"), doc.get("version")) != f:
-        fail(f + " does not hold the manifest its name says")
-st = {}
-set_f = exp / "set.json"
-if (exp / "provenance.json").exists(): fail("release/expected/provenance.json is the old single-run record; use set.json")
-if recorded or set_f.exists():
-    if not set_f.exists(): fail("recorded manifests without release/expected/set.json")
-    st = json.load(open(set_f))
-    for k, want_v in (("schemaVersion", 1), ("kind", "field-expected-set"), ("signingSet", "A"),
-                      ("repository", crepo), ("sourceRevision", b["sourceRevision"]), ("sourceTree", b["sourceTree"]),
-                      ("officialAction", b["officialAction"]["sha"]), ("releaseTool", b["releaseTool"]["sha"]),
-                      ("lgxRev", "4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c"), ("variants", b["variants"])):
-        if st.get(k) != want_v: fail("set.json %s is %r, not %r" % (k, st.get(k), want_v))
-    if not re.fullmatch(r"[0-9a-f]{40}", st.get("catalogCommit", "")): fail("set.json has no catalogCommit")
-    mods = st.get("modules", {})
-    if sorted("%s.manifest.json" % k for k in mods) != recorded: fail("set.json modules differ from the recorded manifests")
-    runs = []
-    for k, e in mods.items():
-        if hashlib.sha256((exp / ("%s.manifest.json" % k)).read_bytes()).hexdigest() != e.get("manifestSha256"):
-            fail("%s.manifest.json is not the manifest set.json pins" % k)
-        for side in ("A", "B"):
-            r = e.get(side, {})
-            if not re.fullmatch(r"[1-9][0-9]*", str(r.get("runId", ""))) or r.get("runAttempt") != 1:
-                fail("%s: set %s needs a run id on attempt 1" % (k, side))
-            subprocess.run(["python3", "scripts/check-release-variants.py", "--manifest",
-                            str(exp / ("%s.manifest.json" % k)), "--record-json",
-                            json.dumps(r.get("variantArtifacts"))], check=True)
-            runs.append(str(r["runId"]))
-    if len(runs) != len(set(runs)): fail("set.json uses a run more than once")
-if publish:
-    if recorded != want:
-        fail("publish needs the recorded build-only set for: " + ", ".join(sorted(set(want) - set(recorded))))
-    base = st.get("catalogCommit", "")
-    try:
-        git("merge-base", "--is-ancestor", base, "HEAD")
-    except subprocess.CalledProcessError:
-        fail("the set's catalog commit is not an ancestor of HEAD")
-    changed = [f for f in git("diff", "--name-only", base, "HEAD").split("\n") if f]
-    other = [f for f in changed if not f.startswith(("release/expected/", "release/signed/"))]
-    if other:
-        fail("since the set's catalog commit, files other than release/expected/ and release/signed/ changed: " + ", ".join(other))
-print("source binding OK: %s; %s (tree %s); %s; signer %s…; recorded manifests %d/%d"
-      % (crepo, b["sourceRevision"][:12], b["sourceTree"][:12],
-         ", ".join("%s %s" % (m["name"], m["version"]) for m in b["catalogued"]),
-         did[:16], len(recorded), len(want)))
+print("source binding OK: %s; %s (tree %s); %s; signer %s…" %
+      (crepo, b["sourceRevision"][:12], b["sourceTree"][:12],
+       ", ".join("%s %s" % (m["name"], m["version"]) for m in b["catalogued"]), did[:16]))
 PY

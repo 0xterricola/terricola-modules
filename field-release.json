@@ -6,11 +6,12 @@
   "sourceRevision": "9d05c3139cb1731c495afa55bf9bd60a797c811a",
   "sourceTree": "cdc44c37c50a476fae59b1916552345c655d656f",
   "officialAction": { "repository": "logos-co/logos-modules-release-action", "sha": "2f90c4e2c5fe9299eea50928058ab993e0c3502a" },
+  "releaseAction": { "repository": "0xterricola/logos-modules-release-action", "sha": "fe08bad8e66f229707bd0e67083cf526843188b5", "reviewedTree": "8dbbe7ac0032c60f1368317f24817667bb3d9fd2", "upstreamBase": "1bd0b82ac7504e3a2acc66aeddab225daec331d5" },
   "releaseTool": { "repository": "logos-co/logos-modules-release-tool", "sha": "565d5b3b99ace628784ac7ffc159840a08d7ede5" },
   "variants": "darwin-arm64,linux-amd64",
   "expectedSignerDid": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ilg5aV9PT0JZN1F0X0RDVzlpUlhnMzRkM2pfQ1ZOR3A3QzZpSWZFOGlFcFkifQ",
   "publishEnvironment": "field-catalog-publish",
-  "signing": "the reviewed build-only packages are signed offline or in Field's protected environment, committed at release/signed/<name>-<version>.lgx and pinned in release/signed/handoff-<run>.json; the official action's external signing step (scripts/field-external-sign.sh) only verifies them on a GitHub-hosted runner; this catalog holds no key, secret, signer or signing runner",
+  "signing": "One strict official-action build per module; inline signing uses signing_key ONLY in the protected field-catalog-publish environment; both variants and expected signer required before publishing.",
   "catalogued": [
     { "name": "field_wallet",    "path": "submodules/field-wallet/modules/field_wallet",                      "version": "0.2.0" },
     { "name": "field_wallet_ui", "path": "submodules/field-wallet/modules/field_wallet_ui",                   "version": "0.2.0" },

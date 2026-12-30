@@ -3,10 +3,7 @@ name: Validate catalog metadata
 # From logos-modules-release-base (11382460), with every reference pinned. Also checks that:
 #   - logos-repo.json trusts exactly one signer of the shape {did, name}, the expected DID;
 #   - the Field submodule is the bound source revision (field-release.json);
-#   - the only publish route is the official action, whose external signing step only
-#     verifies (scripts/check-release-routes.sh);
-#   - committed signed packages are signed by that DID, carry exactly the reviewed manifests,
-#     and are never changed once committed (scripts/check-signed-packages.sh).
+#   - the one strict reviewed official-action publish route uses protected inline signing.
 on:
   push:
     paths:
@@ -39,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-          fetch-depth: 0   # the signed-package check needs history (append-only release/signed/)
+          fetch-depth: 0
       - name: Check out the catalog tool
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -77,8 +74,6 @@ jobs:
       - name: Check the source binding
         run: bash scripts/check-source-binding.sh
       - name: Test the required-platform release gate
-        run: python3 -m unittest discover -s scripts/tests -p "test_release_variants.py"
-      - name: Check the release routes (official action only, no signer or signing runner, no secrets)
+        run: python3 -m unittest discover -s scripts/tests
+      - name: Check the strict official-action release route
         run: bash scripts/check-release-routes.sh
-      - name: Check committed signed packages (signature, DID, exact manifest, append-only)
-        run: bash scripts/check-signed-packages.sh
