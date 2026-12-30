@@ -9,7 +9,7 @@
   "releaseAction": { "repository": "0xterricola/logos-modules-release-action", "sha": "fe08bad8e66f229707bd0e67083cf526843188b5", "reviewedTree": "8dbbe7ac0032c60f1368317f24817667bb3d9fd2", "upstreamBase": "1bd0b82ac7504e3a2acc66aeddab225daec331d5" },
   "releaseTool": { "repository": "logos-co/logos-modules-release-tool", "sha": "565d5b3b99ace628784ac7ffc159840a08d7ede5" },
   "variants": "darwin-arm64,linux-amd64",
-  "expectedSignerDid": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ilg5aV9PT0JZN1F0X0RDVzlpUlhnMzRkM2pfQ1ZOR3A3QzZpSWZFOGlFcFkifQ",
+  "expectedSignerDid": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6InNkMjZQSVNOdTFaMEwxMDZwNDhBUU5fNEVoak9ZMG9aTXFiVkVpb0FHeHMifQ",
   "publishEnvironment": "field-catalog-publish",
   "signing": "One strict official-action build per module; inline signing uses signing_key ONLY in the protected field-catalog-publish environment; both variants and expected signer required before publishing.",
   "catalogued": [

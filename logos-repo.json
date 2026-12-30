@@ -8,7 +8,7 @@
   "trustedSigners": [
     {
       "name": "Field Wallet Release",
-      "did": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ilg5aV9PT0JZN1F0X0RDVzlpUlhnMzRkM2pfQ1ZOR3A3QzZpSWZFOGlFcFkifQ"
+      "did": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6InNkMjZQSVNOdTFaMEwxMDZwNDhBUU5fNEVoak9ZMG9aTXFiVkVpb0FHeHMifQ"
     }
   ]
 }
