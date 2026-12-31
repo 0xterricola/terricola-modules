@@ -110,7 +110,7 @@ need = {
     "cancel-in-progress: false": "do not cancel running modules",
     "bash scripts/check-published-releases.sh --gate": "verify existing release",
     "bash scripts/check-published-releases.sh --report": "verify actual published bytes",
-    "field-linux-all-routes-e2e.yml/runs": "require already-running Field CI",
+    'python3 scripts/check-module-qualification.py "$MODULE"': "require module-specific main CI and qualified Core",
 }
 for text, why in need.items():
     if rel.count(text) != 1:

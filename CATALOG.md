@@ -19,8 +19,29 @@ binding. A README change does not authorize another release.
 
 For a subsequent release, first review which module actually changed and its
 dependency compatibility. Preserve unchanged packages and their original
-source binding. Mixed-version historical-binding checks must be qualified
-before new source or version bindings are activated.
+source binding. The release plan verifies each published tag against its
+recorded configuration and signed bytes; a new source pin never replaces an
+existing release. Field UI 0.2.1 is the next intended update, not a published
+package until the protected publish and post-check complete.
+
+### Qualification by module
+
+- Field Core: the repository's successful R1–R7 standalone sequencer job.
+- Field UI: the exact revision's Linux backend, address, amount and QML tests.
+- Testimonial Core: the exact revision's SDK, encoding and provenance checks.
+- Testimonial UI: the exact revision's backend and QML tests.
+
+For any release, the plan checks Core qualification as well. A pinned
+successful Core job may be reused only if the source diff from that revision
+is limited to reviewed non-Core paths (including visual QML, UI test fixtures,
+version-only UI metadata, Testimonial modules and documentation). A Field
+backend, CLI, Core, shared SDK, build or unknown change requires a passing
+all-routes job on the exact release revision. A skipped job never qualifies.
+If an unrelated change or a non-version metadata change requires that gate,
+dispatch the all-routes workflow manually on main before publishing.
+Run the selected module's verification workflow manually on main if a pure
+version/configuration change does not trigger it. All release gate checks
+remain repository-owned GitHub CI; both platform packages must still build.
 
 Use **Field release (official action)** on main. Select one module and run it.
 Dispatch only the module versions intentionally being released, independently.

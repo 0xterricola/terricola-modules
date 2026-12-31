@@ -39,13 +39,12 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::publish only from main"; exit 1; }
           bash scripts/check-release-routes.sh
           bash scripts/check-source-binding.sh
-      - name: Require the existing Field main all-routes CI pass
+      - name: Require module-specific main CI and qualified Core
+        env:
+          MODULE: ${{ inputs.module }}
         run: |
           set -euo pipefail
-          rev=$(jq -r .sourceRevision field-release.json)
-          curl --fail --silent --show-error --retry 2 \
-            "https://api.github.com/repos/0xterricola/field-wallet/actions/workflows/field-linux-all-routes-e2e.yml/runs?branch=main&head_sha=$rev" \
-            | jq -e --arg rev "$rev" 'any(.workflow_runs[]; .head_sha == $rev and .head_branch == "main" and .conclusion == "success")' >/dev/null
+          python3 scripts/check-module-qualification.py "$MODULE"
       - name: Select module
         id: plan
         env:
