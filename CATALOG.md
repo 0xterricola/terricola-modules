@@ -11,11 +11,20 @@ revision and tree recorded in `field-release.json` and checked by
 | testimonial | 0.2.0 |
 | testimonial_ui | 0.2.0 |
 
+All four listed v0.2.0 packages have been published and verified. The
+existing release tags are immutable with respect to their source/configuration
+binding. A README change does not authorize another release.
+
 ## Release
 
+For a subsequent release, first review which module actually changed and its
+dependency compatibility. Preserve unchanged packages and their original
+source binding. Mixed-version historical-binding checks must be qualified
+before new source or version bindings are activated.
+
 Use **Field release (official action)** on main. Select one module and run it.
-Submit the four modules independently. No build-only sets, no local package
-import, no third build. Both darwin-arm64 and linux-amd64 are required in each run.
+Dispatch only the module versions intentionally being released, independently.
+No redundant build-only sets, local package import or additional build. Both darwin-arm64 and linux-amd64 are required in each run.
 
 The pinned reviewed fork of the official Logos release action adds an opt-in
 strict-platform check, protected publish environment and expected signer check.
@@ -47,5 +56,6 @@ strict-release contribution is separate from Field Wallet runtime. The action
 does not import Codemagic artifacts; alternative infrastructure requires a
 separate reviewed path.
 
-Once every module passes, check the rolling index, then install ordinary
-packages from the catalog. A green Linux build alone is not a release.
+After the selected modules pass, verify the rolling index and install the
+ordinary packages from the catalog. A green Linux build alone is not a release.
+The existing v0.2.0 publication does not need to be rerun.
