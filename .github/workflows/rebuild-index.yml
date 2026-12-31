@@ -1,7 +1,7 @@
 name: Rebuild index
 
 # From logos-modules-release-base (11382460), with the reusable workflow pinned to the reviewed
-# commit of logos-co/logos-modules-release-action. Rebuilds the rolling `index` release
+# Terricola reliability fix. Rebuilds the rolling `index` release
 # (index.json) from every <name>-v<version> release that release-field.yml published through the
 # official action. The action also dispatches this after each publish. No secrets are passed:
 # no storage upload, and the Nix cache is read-only.
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   rebuild:
-    uses: logos-co/logos-modules-release-action/.github/workflows/rebuild-index.yml@2f90c4e2c5fe9299eea50928058ab993e0c3502a
+    uses: 0xterricola/logos-modules-release-action/.github/workflows/rebuild-index.yml@bb6394a7e23387b8e1ca274925516bedd1c90014
     with:
       runner: ${{ vars.RELEASE_RUNNER }}
       full_rebuild: ${{ inputs.full_rebuild == true }}

@@ -15,11 +15,15 @@ b = json.load(open("field-release.json"))
 action_sha = b["officialAction"]["sha"]
 release_repo = b["releaseAction"]["repository"]
 release_sha = b["releaseAction"]["sha"]
+# The reviewed maintenance action only regenerates the catalog index. Keep
+# this pin separate from field-release.json, the frozen release provenance.
+index_repo = "0xterricola"
+index_sha = "bb6394a7e23387b8e1ca274925516bedd1c90014"
 if release_repo != "0xterricola/logos-modules-release-action": fail("unexpected strict action fork")
 if release_sha == "0" * 40: fail("strict action must be bound to the signed public fork commit before release")
 tool_sha = b["releaseTool"]["sha"]
 hex40 = re.compile(r"^[0-9a-f]{40}$")
-if not (hex40.match(action_sha) and hex40.match(tool_sha) and hex40.match(release_sha)):
+if not (hex40.match(action_sha) and hex40.match(tool_sha) and hex40.match(release_sha) and hex40.match(index_sha)):
     fail("officialAction.sha / releaseTool.sha must be full commit ids")
 
 wf_dir = pathlib.Path(".github/workflows")
@@ -55,7 +59,14 @@ for p in sorted(wf_dir.glob("*.yml")):
         m = action_re.match(ref)
         if m:
             owner, workflow, sha = m.groups()
-            wanted = ("0xterricola", release_sha) if workflow == "release.yml" else ("logos-co", action_sha)
+            if workflow == "release.yml":
+                wanted = ("0xterricola", release_sha)
+            elif workflow == "rebuild-index.yml":
+                wanted = (index_repo, index_sha)
+            elif workflow == "unpublish.yml":
+                wanted = ("logos-co", action_sha)
+            else:
+                fail("unexpected release-action workflow " + workflow)
             if (owner, sha) != wanted:
                 fail("%s uses an unreviewed action: %s" % (p, ref))
             calls.setdefault(workflow, []).append(p.name)
@@ -75,9 +86,9 @@ for p in sorted(wf_dir.glob("*.yml")):
 
 if calls.get("release.yml") != ["release-field.yml"]:
     fail("release.yml must be called exactly once, from release-field.yml (found %s)" % calls.get("release.yml"))
-for wf, callers in calls.items():
-    if wf not in ("release.yml", "rebuild-index.yml", "unpublish.yml"):
-        fail("unexpected release-action workflow " + wf)
+for wf in ("rebuild-index.yml", "unpublish.yml"):
+    if calls.get(wf) != [wf]:
+        fail("%s must be called exactly once, from %s" % (wf, wf))
 
 rel = (wf_dir / "release-field.yml").read_text()
 need = {
@@ -148,5 +159,5 @@ for f in tracked:
         if re.search(r'"d"\s*:\s*"[A-Za-z0-9_-]{40,}"', t) or ("PRIVATE " + "KEY-----") in t:
             fail("private key material in " + f)
 
-print("release routes OK: strict action %s; official index/unpublish %s; protected inline signing; four independent module paths; no manual publish path" % (release_sha[:12], action_sha[:12]))
+print("release routes OK: strict action %s; resilient index %s; official unpublish %s; protected inline signing; four independent module paths; no manual publish path" % (release_sha[:12], index_sha[:12], action_sha[:12]))
 PY
