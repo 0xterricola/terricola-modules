@@ -25,6 +25,8 @@ jobs:
       module_path: ${{ steps.plan.outputs.module_path }}
       variants: ${{ steps.plan.outputs.variants }}
       signer: ${{ steps.plan.outputs.signer }}
+      signer_name: ${{ steps.plan.outputs.signer_name }}
+      signer_url: ${{ steps.plan.outputs.signer_url }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -54,6 +56,8 @@ jobs:
           echo "module_path=$path" >> "$GITHUB_OUTPUT"
           echo "variants=$(jq -r .variants field-release.json)" >> "$GITHUB_OUTPUT"
           echo "signer=$(jq -r .expectedSignerDid field-release.json)" >> "$GITHUB_OUTPUT"
+          echo "signer_name=$(jq -er .publisherMetadata.name field-release.json)" >> "$GITHUB_OUTPUT"
+          echo "signer_url=$(jq -er .publisherMetadata.url field-release.json)" >> "$GITHUB_OUTPUT"
       - uses: cachix/install-nix-action@0b0e072294b088b73964f1d72dfdac0951439dbd
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
@@ -70,7 +74,7 @@ jobs:
     needs: plan
     permissions:
       contents: write
-    uses: 0xterricola/logos-modules-release-action/.github/workflows/release.yml@fe08bad8e66f229707bd0e67083cf526843188b5
+    uses: 0xterricola/logos-modules-release-action/.github/workflows/release.yml@0994350827e5283a9409c37aaba4c5ebb8bce8f0
     with:
       module_path: ${{ needs.plan.outputs.module_path }}
       variants: ${{ needs.plan.outputs.variants }}
@@ -80,6 +84,8 @@ jobs:
       publish_environment: field-catalog-publish
       expected_signer_did: ${{ needs.plan.outputs.signer }}
       signing_mode: inline
+      signer_name: ${{ needs.plan.outputs.signer_name }}
+      signer_url: ${{ needs.plan.outputs.signer_url }}
     secrets:
       signing_key: ${{ secrets.signing_key }}
 

@@ -21,6 +21,8 @@ index_repo = "0xterricola"
 index_sha = "bb6394a7e23387b8e1ca274925516bedd1c90014"
 if release_repo != "0xterricola/logos-modules-release-action": fail("unexpected strict action fork")
 if release_sha == "0" * 40: fail("strict action must be bound to the signed public fork commit before release")
+if b.get("publisherMetadata") != {"name": "Terricola", "url": "https://terricola.wei.limo"}:
+    fail("unexpected publisher display metadata")
 tool_sha = b["releaseTool"]["sha"]
 hex40 = re.compile(r"^[0-9a-f]{40}$")
 if not (hex40.match(action_sha) and hex40.match(tool_sha) and hex40.match(release_sha) and hex40.match(index_sha)):
@@ -93,6 +95,10 @@ for wf in ("rebuild-index.yml", "unpublish.yml"):
 rel = (wf_dir / "release-field.yml").read_text()
 need = {
     "signing_mode: inline": "official inline signing is required",
+    "signer_name: ${{ needs.plan.outputs.signer_name }}": "catalog-wide publisher name",
+    "signer_url: ${{ needs.plan.outputs.signer_url }}": "catalog-wide publisher URL",
+    "signer_name=$(jq -er .publisherMetadata.name field-release.json)": "bind publisher name to release config",
+    "signer_url=$(jq -er .publisherMetadata.url field-release.json)": "bind publisher URL to release config",
     "signing_key: ${{ secrets.signing_key }}": "only the named environment package key",
     "publish: true": "explicit publish is required",
     "require_all_variants: true": "failed or missing platform must never sign",

@@ -23,12 +23,16 @@ def gh_json(*args):
     return json.loads(command("gh", *args))
 
 
-def verify_evidence(manifest, signature, side, sha, size, module, did):
+def verify_evidence(manifest, signature, side, sha, size, module, did, publisher=None):
     name, version = module["name"], module["version"]
     if (manifest.get("name"), manifest.get("version")) != (name, version):
         raise ValueError("incorrect module/version")
     if not isinstance(signature, dict) or signature.get("did") != did:
         raise ValueError("unexpected/missing signer")
+    if publisher is not None:
+        metadata = signature.get("signer")
+        if not isinstance(metadata, dict) or any(metadata.get(k) != v for k, v in publisher.items()):
+            raise ValueError("unexpected/missing publisher display metadata")
     gate.check_manifest(manifest, REQUIRED)
     expected = dict(sha256=sha, size=size, publisherRef=f"{name}-v{version}",
                     manifest=manifest, signature=signature, rootHash=manifest["hashes"]["root"])
@@ -39,6 +43,20 @@ def verify_evidence(manifest, signature, side, sha, size, module, did):
         raise ValueError("sidecar does not record both platforms")
 
 
+def release_binding(config, module, tag, ref_sha, bound):
+    """A recorded historical version keeps its original signed catalog binding."""
+    historical = config.get("historicalReleaseBindings", {}).get(tag)
+    if historical is None:
+        if bound != config:
+            raise ValueError(f"{tag}: catalog source/signing binding differs")
+        return config["expectedSignerDid"], config.get("publisherMetadata"), None
+    if ref_sha != historical["catalogRevision"]:
+        raise ValueError(f"{tag}: historical release tag was moved")
+    if bound["catalogRepository"] != config["catalogRepository"] or module not in bound["catalogued"]:
+        raise ValueError(f"{tag}: historical catalog module binding differs")
+    return bound["expectedSignerDid"], bound.get("publisherMetadata"), historical
+
+
 def check_release(config, module, gate_only=False):
     name, version = module["name"], module["version"]
     tag, asset_name = f"{name}-v{version}", f"{name}-{version}.lgx"
@@ -47,6 +65,8 @@ def check_release(config, module, gate_only=False):
         release = gh_json("api", f"repos/{repo}/releases/tags/{tag}")
     except subprocess.CalledProcessError as e:
         if b"HTTP 404" in e.stderr:
+            if tag in config.get("historicalReleaseBindings", {}):
+                raise ValueError(f"{tag}: recorded historical release is missing; do not recreate") from None
             if gate_only:
                 print(f"Ready to publish: {tag} (not published)")
                 return
@@ -61,8 +81,7 @@ def check_release(config, module, gate_only=False):
     if ref["type"] != "commit":
         raise ValueError(f"{tag}: unexpected annotated/non-commit tag")
     bound = json.loads(command("git", "show", f"{ref['sha']}:field-release.json"))
-    if bound != config:
-        raise ValueError(f"{tag}: catalog source/signing binding differs")
+    did, publisher, historical = release_binding(config, module, tag, ref["sha"], bound)
     with tempfile.TemporaryDirectory() as temp:
         for file in (asset_name, "sidecar.json"):
             command("gh", "release", "download", tag, "--repo", repo, "-p", file, "-D", temp)
@@ -72,11 +91,14 @@ def check_release(config, module, gate_only=False):
         with p.open("rb") as f:
             for block in iter(lambda: f.read(1024*1024), b""):
                 digest.update(block)
+        if historical is not None and (digest.hexdigest() != historical["sha256"]
+                                       or p.stat().st_size != historical["size"]):
+            raise ValueError(f"{tag}: historical release bytes changed")
         verify_evidence(
             json.loads(command("lgx", "manifest", str(p), "--json")),
             json.loads(command("lgx", "signature", str(p))),
             json.loads((pathlib.Path(temp)/"sidecar.json").read_text()),
-            digest.hexdigest(), p.stat().st_size, module, config["expectedSignerDid"])
+            digest.hexdigest(), p.stat().st_size, module, did, publisher)
     print(f"COMPLETE {tag}: both platforms, signed by expected DID")
 
 

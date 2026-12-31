@@ -52,5 +52,34 @@ class ReleaseEvidence(unittest.TestCase):
                 self.check()
             self.side[key] = old
 
+    def test_publisher_metadata_required_only_for_new_binding(self):
+        publisher = {"name": "Terricola", "url": "https://terricola.wei.limo"}
+        module = {"name": "field_wallet", "version": "0.2.0"}
+        with self.assertRaises(ValueError):
+            published.verify_evidence(self.m, self.sig, self.side, "e"*64, 10, module, self.did, publisher)
+        self.sig["signer"] = publisher
+        self.side["signature"] = copy.deepcopy(self.sig)
+        published.verify_evidence(self.m, self.sig, self.side, "e"*64, 10, module, self.did, publisher)
+        self.sig["signer"] = {**publisher, "name": "Wrong"}
+        self.side["signature"] = copy.deepcopy(self.sig)
+        with self.assertRaises(ValueError):
+            published.verify_evidence(self.m, self.sig, self.side, "e"*64, 10, module, self.did, publisher)
+
+    def test_mixed_release_bindings(self):
+        old_module = {"name": "field_wallet", "version": "0.2.0"}
+        old_ui = {"name": "field_wallet_ui", "version": "0.2.0"}
+        new_ui = {"name": "field_wallet_ui", "version": "0.2.1"}
+        old = {"sourceRevision": "old", "catalogRepository": "example/catalog", "catalogued": [old_module, old_ui], "expectedSignerDid": self.did}
+        historical = {"catalogRevision": "old-catalog", "sha256": "e"*64, "size": 10}
+        new = {**old, "sourceRevision": "new", "catalogued": [old_module, new_ui],
+               "publisherMetadata": {"name": "Terricola", "url": "https://terricola.wei.limo"},
+               "historicalReleaseBindings": {"field_wallet-v0.2.0": historical, "field_wallet_ui-v0.2.0": historical}}
+        self.assertEqual(published.release_binding(new, old_module, "field_wallet-v0.2.0", "old-catalog", old), (self.did, None, historical))
+        self.assertEqual(published.release_binding(new, new_ui, "field_wallet_ui-v0.2.1", "new-catalog", new), (self.did, new["publisherMetadata"], None))
+        with self.assertRaises(ValueError):
+            published.release_binding(new, old_module, "field_wallet-v0.2.0", "moved", old)
+        with self.assertRaises(ValueError):
+            published.release_binding(new, new_ui, "field_wallet_ui-v0.2.1", "old-catalog", old)
+
 if __name__ == "__main__":
     unittest.main()
